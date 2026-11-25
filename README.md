@@ -39,6 +39,8 @@ python wal_semantic.py generate /percorso/wallpaper.png > palette.json
 
 Il comando emette i 16 slot e, in `roles`, focus, successo, avviso, urgenza, i due accenti e la rampa WHEO di cinque tappe. Passa `--light` per la variante chiara. La rampa è generata come sequenza e non ricavata arbitrariamente dagli slot ANSI. Pywal16 esporta i soli slot pubblici: un adattatore HT può consumare `roles`; il backend non sostituisce da solo il mapping CSS già installato.
 
+Per integrare il backend senza una seconda estrazione, imposta `WAL_SEMANTIC_ROLES_FILE` a un percorso in una directory privata e invoca Pywal16 con una cache nuova. `get()` scrive `{"version":1,"roles":{…}}` insieme alla generazione degli slot; nelle invocazioni normali la variabile è assente e non viene scritto alcun sidecar. Un cache hit Pywal non invoca il backend.
+
 ## Verifica
 
 `python -m unittest -v` verifica l'algoritmo e, con Pywal16 installato, installa e invoca il backend su una copia temporanea di Pywal, senza modificare la configurazione utente.

@@ -83,6 +83,7 @@ class SemanticPalette(unittest.TestCase):
         env = dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root / 'config'),
                    XDG_CACHE_HOME=str(cache.parent), XDG_STATE_HOME=str(self.root / 'state'),
                    PYWAL_CACHE_DIR=str(cache), PYTHONPATH=str(self.root), NO_FUN='1', EASTEREGGS='0')
+        env.pop('WAL_SEMANTIC_ROLES_FILE', None)
 
         def run(*args):
             result = subprocess.run([sys.executable, *args], cwd=self.root, env=env,
@@ -103,3 +104,14 @@ class SemanticPalette(unittest.TestCase):
         self.assertIn(f"color10      {public['colors']['color10']}", kitty)
         self.assertEqual(public['special']['foreground'], public['colors']['color15'])
         self.assertEqual(public['special']['background'], public['colors']['color0'])
+        roles_path = self.root / 'semantic-roles.json'
+        self.assertFalse(roles_path.exists())
+        env['WAL_SEMANTIC_ROLES_FILE'] = str(roles_path)
+        second_image = self.root / 'second.png'
+        Image.new('RGB', (32, 32), '#934853').save(second_image)
+        run('-m', 'pywal', '-n', '-s', '-t', '-e', '--cols16', '--backend', 'semantic', '-i', second_image)
+        public = json.loads((cache / 'colors.json').read_text())
+        sidecar = json.loads(roles_path.read_text())
+        expected = json.loads(run(semantic.__file__, 'generate', second_image))['roles']
+        self.assertEqual(sidecar, {'version': 1, 'roles': expected})
+        self.assertEqual(sidecar['roles']['accent'], public['colors']['color10'])

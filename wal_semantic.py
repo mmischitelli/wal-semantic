@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
 
 
@@ -198,9 +199,19 @@ def _generate(img, light):
     return colors, roles
 
 
+def _hex_roles(roles):
+    return {key: [_hex(rgb) for rgb in value] if key == 'wheo' else _hex(value)
+            for key, value in roles.items()}
+
+
 def get(img, light=False, **kwargs):
     """Pywal backend entry point. The 16 semantic slots need no --cols16 shading."""
-    return [_hex(rgb) for rgb in _generate(img, light)[0]]
+    colors, roles = _generate(img, light)
+    if output := os.environ.get('WAL_SEMANTIC_ROLES_FILE'):
+        # The caller owns this private candidate directory and reads after wal exits.
+        Path(output).write_text(json.dumps({'version': 1, 'roles': _hex_roles(roles)}),
+                                encoding='utf-8')
+    return [_hex(rgb) for rgb in colors]
 
 
 def _install():
@@ -242,8 +253,7 @@ def main():
                 'wallpaper': str(args.image.resolve()), 'alpha': '100',
                 'special': {'background': _hex(colors[0]), 'foreground': _hex(colors[15]), 'cursor': _hex(colors[15])},
                 'colors': {f'color{i}': _hex(rgb) for i, rgb in enumerate(colors)},
-                'roles': {key: [_hex(rgb) for rgb in value] if key == 'wheo' else _hex(value)
-                          for key, value in roles.items()},
+                'roles': _hex_roles(roles),
             }, indent=2))
     except (ImportError, OSError, ValueError) as exc:
         parser.exit(1, f'{parser.prog}: {exc}\n')
