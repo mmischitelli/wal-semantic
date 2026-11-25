@@ -1,0 +1,105 @@
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from PIL import Image
+
+import wal_semantic as semantic
+
+
+def rgb(color):
+    return tuple(bytes.fromhex(color[1:]))
+
+
+class SemanticPalette(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def image(self, first, second=None):
+        filename = self.root / 'wallpaper.png'
+        image = Image.new('RGBA', (64, 40), first)
+        if second is not None:
+            image.paste(second, (42, 0, 64, 40))
+        image.save(filename)
+        return filename
+
+    def test_public_palette_is_readable_in_both_modes(self):
+        fixtures = [((28, 47, 68, 255), (182, 76, 139, 255)),
+                    ((255, 30, 20, 255), (255, 201, 34, 255)),
+                    ((83, 83, 83, 255), None), ((210, 20, 91, 0), None)]
+        for first, second in fixtures:
+            for light in (False, True):
+                with self.subTest(first=first, light=light):
+                    path = self.image(first, second)
+                    colors = [rgb(color) for color in semantic.get(path, light)]
+                    self.assertGreaterEqual(semantic._contrast(colors[0], colors[15]), 7)
+                    for i in (1, 2, 3, 4, 5, 6):
+                        self.assertGreaterEqual(semantic._contrast(colors[i], colors[0]), 4.5)
+                        self.assertGreater(semantic._contrast(colors[i + 8], colors[0]),
+                                           semantic._contrast(colors[i], colors[0]))
+                    self.assertGreater(semantic._distance2(semantic._lab(colors[10]),
+                                                           semantic._lab(colors[13])), 0.006)
+
+    def test_wallpaper_changes_accent_not_urgency_family(self):
+        blue = semantic.get(self.image((30, 90, 185, 255)))
+        pink = semantic.get(self.image((180, 50, 135, 255)))
+        self.assertGreater(semantic._distance2(semantic._lab(rgb(blue[10])),
+                                               semantic._lab(rgb(pink[10]))), 0.02)
+        for colors in (blue, pink):
+            red, green, blue_channel = rgb(colors[9])
+            self.assertGreater(red, max(green, blue_channel) + 40)
+
+    def test_wheo_progression_and_transparent_background_noise(self):
+        path = self.image((25, 89, 186, 255), (0, 0, 0, 0))
+        expected = semantic.get(path)
+        path = self.image((25, 89, 186, 255), (225, 19, 71, 0))
+        self.assertEqual(semantic.get(path), expected)
+        for light in (False, True):
+            raw = subprocess.check_output([sys.executable, semantic.__file__, 'generate',
+                                           *(['--light'] if light else []), path], text=True)
+            palette = json.loads(raw)
+            stops = list(map(rgb, palette['roles']['wheo']))
+            self.assertEqual(len(set(stops)), 5)
+            luminance_order = [semantic._lab(stop)[0] for stop in stops]
+            self.assertEqual(luminance_order, sorted(luminance_order, reverse=light))
+            background = rgb(palette['special']['background'])
+            self.assertTrue(all(semantic._contrast(stop, background) >= 4.5 for stop in stops))
+
+    @unittest.skipUnless(importlib.util.find_spec('pywal'), 'requires installed Pywal16')
+    def test_pywal_installs_discovers_and_exports_backend(self):
+        pywal = importlib.util.find_spec('pywal')
+        shutil.copytree(Path(pywal.origin).parent, self.root / 'pywal',
+                        ignore=shutil.ignore_patterns('__pycache__'))
+        image = self.image((22, 56, 120, 255), (170, 71, 110, 255))
+        cache = self.root / 'cache' / 'wal'
+        env = dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root / 'config'),
+                   XDG_CACHE_HOME=str(cache.parent), XDG_STATE_HOME=str(self.root / 'state'),
+                   PYWAL_CACHE_DIR=str(cache), PYTHONPATH=str(self.root), NO_FUN='1', EASTEREGGS='0')
+
+        def run(*args):
+            result = subprocess.run([sys.executable, *args], cwd=self.root, env=env,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result.stdout + result.stderr
+
+        run(semantic.__file__, 'install')
+        self.assertIn('- semantic', run('-m', 'pywal', '--backend'))
+        self.assertIn('Using semantic backend.', run('-m', 'pywal', '-n', '-s', '-t', '-e',
+                                                    '--cols16', '--backend', 'semantic', '-i', image))
+        public = json.loads((cache / 'colors.json').read_text())
+        self.assertEqual(list(public['colors']), [f'color{i}' for i in range(16)])
+        self.assertEqual(list(public['colors'].values()), semantic.get(image))
+        css = (cache / 'colors-waybar.css').read_text()
+        kitty = (cache / 'colors-kitty.conf').read_text()
+        self.assertIn(f"@define-color color10 {public['colors']['color10']};", css)
+        self.assertIn(f"color10      {public['colors']['color10']}", kitty)
+        self.assertEqual(public['special']['foreground'], public['colors']['color15'])
+        self.assertEqual(public['special']['background'], public['colors']['color0'])
