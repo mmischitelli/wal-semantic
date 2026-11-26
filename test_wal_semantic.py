@@ -73,6 +73,21 @@ class SemanticPalette(unittest.TestCase):
             background = rgb(palette['special']['background'])
             self.assertTrue(all(semantic._contrast(stop, background) >= 4.5 for stop in stops))
 
+    def test_highlight_role_is_a_distinct_surface_with_readable_foreground(self):
+        fixtures = [((28, 47, 68, 255), (182, 76, 139, 255)), ((83, 83, 83, 255), None)]
+        for first, second in fixtures:
+            for light in (False, True):
+                with self.subTest(first=first, light=light):
+                    path = self.image(first, second)
+                    palette = json.loads(subprocess.check_output(
+                        [sys.executable, semantic.__file__, 'generate',
+                         *(['--light'] if light else []), path], text=True))
+                    highlight = rgb(palette['roles']['highlight'])
+                    background = rgb(palette['special']['background'])
+                    foreground = rgb(palette['special']['foreground'])
+                    self.assertGreaterEqual(semantic._contrast(highlight, background), 2.0)
+                    self.assertGreaterEqual(semantic._contrast(foreground, highlight), 4.5)
+
     @unittest.skipUnless(importlib.util.find_spec('pywal'), 'requires installed Pywal16')
     def test_pywal_installs_discovers_and_exports_backend(self):
         pywal = importlib.util.find_spec('pywal')

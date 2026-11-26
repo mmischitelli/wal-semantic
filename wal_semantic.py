@@ -191,10 +191,24 @@ def _generate(img, light):
     wheo = [_visible((0.52 - 0.065 * i if light else 0.62 + 0.056 * i),
                      c + (alt_c - c) * i / 4, hue + delta * i / 4,
                      background, light, 4.5) for i in range(5)]
+    # Selection highlight: maximize the distance from the background while keeping
+    # the foreground ink readable on top of it.
+    def surface(l0, chroma, hue):
+        direction = -1 if light else 1
+        l, best = l0, None
+        while True:
+            rgb = _rgb(l, chroma, hue)
+            if _contrast(foreground, rgb) >= 4.5 and (best is None or
+                    _contrast(rgb, background) > _contrast(best, background)):
+                best = rgb
+            if l in (0.025, 0.975):
+                return best if best is not None else rgb
+            l = min(0.975, max(0.025, l + direction * 0.008))
+    highlight = surface(0.87 if light else 0.34, min(neutral_c * 1.4, 0.03), neutral_hue)
     roles = {
         'accent': colors[10], 'accent-alt': colors[13], 'urgent': colors[9],
         'warning': colors[11], 'success': _visible(bright, 0.14, math.radians(145), background, light, 4.5),
-        'focus': colors[10], 'wheo': wheo,
+        'focus': colors[10], 'highlight': highlight, 'wheo': wheo,
     }
     return colors, roles
 
