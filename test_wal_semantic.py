@@ -57,6 +57,43 @@ class SemanticPalette(unittest.TestCase):
             red, green, blue_channel = rgb(colors[9])
             self.assertGreater(red, max(green, blue_channel) + 40)
 
+    def test_wallpaper_changes_neutrals_and_families_even_without_matching_source_hues(self):
+        cool = (43, 61, 190, 255)
+        warm = (235, 193, 64, 255)
+        for light in (False, True):
+            with self.subTest(light=light):
+                cool_colors = list(map(rgb, semantic.get(self.image(cool), light)))
+                warm_colors = list(map(rgb, semantic.get(self.image(warm), light)))
+                cool_bg, warm_bg = (semantic._lab(colors[0]) for colors in (cool_colors, warm_colors))
+                self.assertLess(cool_bg[2], -0.02)
+                self.assertGreater(warm_bg[2], 0.02)
+                # The ramp can cap lightness on a saturated wallpaper; isolate tone with grays.
+                dark_bg, pale_bg = (semantic._lab(rgb(semantic.get(self.image((v, v, v, 255)), light)[0]))
+                                    for v in (25, 235))
+                self.assertGreater(pale_bg[0] - dark_bg[0], 0.02)
+                # Neither wallpaper is red, but each should give urgency its own tint.
+                self.assertGreater(semantic._distance2(semantic._lab(cool_colors[9]),
+                                                       semantic._lab(warm_colors[9])), 0.001)
+                for red, green, blue in (cool_colors[9], warm_colors[9]):
+                    self.assertGreater(red, max(green, blue) + 40)
+
+    def test_strong_opposing_accents_are_more_vivid_than_analogous_ones(self):
+        rose = (218, 52, 104, 255)
+        warm = (213, 106, 52, 255)
+        teal = (0, 164, 151, 255)
+        for light in (False, True):
+            with self.subTest(light=light):
+                analogous = list(map(rgb, semantic.get(self.image(rose, warm), light)))
+                opposing = list(map(rgb, semantic.get(self.image(rose, teal), light)))
+                _, a, b = semantic._lab(analogous[10])
+                _, x, y = semantic._lab(opposing[10])
+                self.assertGreater((x * x + y * y) ** 0.5 - (a * a + b * b) ** 0.5,
+                                   0.006 if light else 0.015)
+                for base in (2, 5):
+                    self.assertGreaterEqual(semantic._contrast(opposing[base], opposing[0]), 4.5)
+                    self.assertGreater(semantic._contrast(opposing[base + 8], opposing[0]),
+                                       semantic._contrast(opposing[base], opposing[0]))
+
     def test_wheo_progression_and_transparent_background_noise(self):
         path = self.image((25, 89, 186, 255), (0, 0, 0, 0))
         expected = semantic.get(path)

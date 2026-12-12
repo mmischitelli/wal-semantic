@@ -135,32 +135,69 @@ def _generate(img, light):
                     min(_hue_distance(p[0], primary[0]), 1.5), default=None)
     hue, chroma, _ = primary
     c = min(0.18, max(0.075, chroma)) if chromatic else min(chroma, 0.025)
-    neutral_hue, neutral_c, _ = dominant
-    neutral_c = min(neutral_c * 0.24, 0.022)
-    background = _rgb(0.95 if light else 0.22, neutral_c, neutral_hue)
-    foreground = _rgb(0.20 if light else 0.90, neutral_c * 0.45, neutral_hue)
+    neutral_hue, dominant_c, _ = dominant
     base, bright = (0.52, 0.43) if light else (0.59, 0.73)
 
-    def pair(h, c, offset=0):
-        return (_visible(base + offset, c * 0.85, h, background, light, 4.5),
-                _visible(bright + offset, c, h, background, light, 4.5))
+    alt_hue, alt_c = (hue, c * 0.5) if secondary is None else (
+        secondary[0], min(0.18, max(0.08, secondary[1])))
 
-    accent = pair(hue, c)
-    if secondary is None:
-        alt_hue, alt_c = hue, c * 0.5
-        alt = pair(alt_hue, alt_c, -0.12 if light else 0.11)
-    else:
-        alt_hue, alt_chroma, _ = secondary
-        alt_c = min(0.18, max(0.08, alt_chroma))
-        alt = pair(alt_hue, alt_c)
+    # Keep the exported ramp independent of the adaptive neutrals. Its least
+    # contrasting stop instead bounds how light/dark the new background can be.
+    ramp_background = _rgb(0.95 if light else 0.22, min(dominant_c * 0.24, 0.022), neutral_hue)
+    delta = math.remainder(alt_hue - hue, math.tau)
+    wheo = [_visible((0.52 - 0.065 * i if light else 0.62 + 0.056 * i),
+                     c + (alt_c - c) * i / 4, hue + delta * i / 4,
+                     ramp_background, light, 4.5) for i in range(5)]
+    ramp_limit = min(wheo, key=lambda rgb: _contrast(rgb, ramp_background))
 
+    # Tint the surfaces from the overall image, with a small pull toward the
+    # accent so a colorful subject can show through a neutral backdrop.
+    mean_l, mean_a, mean_b = (sum(lab[i] * w for lab, w in clusters) for i in range(3))
+    a = 0.80 * mean_a + 0.20 * chroma * math.cos(hue)
+    b = 0.80 * mean_b + 0.20 * chroma * math.sin(hue)
+    neutral_hue = math.atan2(b, a)
+    neutral_c = min(math.hypot(a, b) * 0.65, 0.043 if light else 0.066)
+    bg_l = 0.895 + 0.095 * mean_l if light else 0.16 + 0.16 * mean_l
+    background = _visible(bg_l, neutral_c, neutral_hue, ramp_limit, not light, 4.5)
+    bg_l = _lab(background)[0]
+    fg_l = 0.16 + 0.06 * mean_l if light else 0.87 + 0.06 * mean_l
+    foreground = _rgb(fg_l, neutral_c * 0.42, neutral_hue)
+
+    def pair(h, c, offset=0, lift=0):
+        normal = _visible(base + offset, (c + lift * 0.5) * 0.85, h, background, light, 4.5)
+        ratio = _contrast(normal, background) + 0.05
+        bright_l = bright + offset
+        vivid = _visible(bright_l, c + lift, h, background, light, ratio)
+        if lift:
+            # Near the sRGB boundary, a small tone change can recover more
+            # chroma than increasing the requested chroma at a fixed tone.
+            def score(rgb):
+                l, a, b = _lab(rgb)
+                return math.hypot(a, b) - 0.08 * abs(l - bright_l)
+
+            vivid = max(vivid,
+                        _visible(bright_l - lift, c + lift, h, background, light, ratio),
+                        _visible(bright_l + lift, c + lift, h, background, light, ratio),
+                        key=score)
+        return normal, vivid
+
+    # Give strongly chromatic, opposing accents more headroom without changing
+    # monochromatic or analogous schemes, or the source colors used for WHEO.
+    opposition = max(0.0, (abs(delta) - math.radians(135)) / math.radians(45))
+    vividness = min(1.0, max(0.0, (min(c, alt_c) - 0.10) / 0.03))
+    lift = 0.048 * opposition * vividness
+    accent = pair(hue, c, lift=lift)
+    alt = pair(alt_hue, alt_c, (-0.12 if light else 0.11) if secondary is None else 0, lift=lift)
     used = [tuple(_lab(rgb) for rgb in colors) for colors in (accent, alt)]
+    strength = min(1.0, chroma / 0.15) if chromatic else 0.0
 
     def family(degrees, radius, minimum, offset=0):
-        center = math.radians(degrees)
-        candidates = [(center + math.radians(d), minimum, 0.0) for d in (0, -radius, radius)]
-        candidates += [(h, min(0.20, max(c, minimum)), w) for h, c, w in chromatic
-                       if _hue_distance(h, center) <= math.radians(radius)]
+        center, span = math.radians(degrees), math.radians(radius)
+        target = center + 0.85 * span * strength * math.sin(hue - center)
+        family_c = minimum * (0.95 + 0.30 * strength)
+        candidates = [(h, family_c, 0.0) for h in (target, center, center - span, center + span)]
+        candidates += [(h, min(0.22, max(c, family_c)), w) for h, c, w in chromatic
+                       if _hue_distance(h, center) <= span]
 
         def score(item):
             h, chroma, weight = item
@@ -168,7 +205,8 @@ def _generate(img, light):
             lab = tuple(_lab(rgb) for rgb in colors)
             separation = min(math.sqrt(_distance2(a, b)) for previous in used
                              for a, b in zip(previous, lab))
-            return min(separation, 0.10) + 0.018 * math.sqrt(weight) - 0.008 * _hue_distance(h, center), colors, lab
+            return (min(separation, 0.10) + 0.018 * math.sqrt(weight)
+                    - 0.044 * _hue_distance(h, target)), colors, lab
 
         _, colors, lab = max(map(score, candidates), key=lambda item: item[0])
         used.append(lab)
@@ -180,17 +218,11 @@ def _generate(img, light):
     # Keep the base subdued; the two Qt contrast requirements need separate inks.
     blue = family(255, 18, 0.13, 0.035 if light else -0.035)
     cyan = family(193, 20, 0.105)
-    dim = _rgb(0.67 if light else 0.50, neutral_c * 0.8, neutral_hue)
-    neutral = _rgb(0.33 if light else 0.77, neutral_c * 0.55, neutral_hue)
+    dim = _rgb(bg_l + 0.40 * (fg_l - bg_l), neutral_c * 0.80, neutral_hue)
+    neutral = _rgb(bg_l + 0.79 * (fg_l - bg_l), neutral_c * 0.55, neutral_hue)
     pairs = [(background, dim), red, accent, amber, blue, alt, cyan, (neutral, foreground)]
     colors = [pair[i] for i in range(2) for pair in pairs]
 
-    # Build WHEO separately; interpolating a shortest hue arc keeps the stops
-    # ordered even when the seed hues straddle 0°. Use a tonal ramp otherwise.
-    delta = math.remainder(alt_hue - hue, math.tau)
-    wheo = [_visible((0.52 - 0.065 * i if light else 0.62 + 0.056 * i),
-                     c + (alt_c - c) * i / 4, hue + delta * i / 4,
-                     background, light, 4.5) for i in range(5)]
     # Selection highlight: maximize the distance from the background while keeping
     # the foreground ink readable on top of it.
     def surface(l0, chroma, hue):
@@ -204,10 +236,10 @@ def _generate(img, light):
             if l in (0.025, 0.975):
                 return best if best is not None else rgb
             l = min(0.975, max(0.025, l + direction * 0.008))
-    highlight = surface(0.87 if light else 0.34, min(neutral_c * 1.4, 0.03), neutral_hue)
+    highlight = surface(bg_l, min(neutral_c * 1.4, 0.08), neutral_hue)
     roles = {
         'accent': colors[10], 'accent-alt': colors[13], 'urgent': colors[9],
-        'warning': colors[11], 'success': _visible(bright, 0.14, math.radians(145), background, light, 4.5),
+        'warning': colors[11], 'success': family(145, 17, 0.14)[1],
         'focus': colors[10], 'highlight': highlight, 'wheo': wheo,
     }
     return colors, roles
@@ -231,11 +263,11 @@ def get(img, light=False, **kwargs):
 def _install():
     spec = importlib.util.find_spec('pywal')
     if spec is None or not spec.origin:
-        raise ValueError('Pywal16 non trovato in questo interprete Python')
+        raise ValueError('Pywal16 is not installed in this Python environment')
     target = Path(spec.origin).parent / 'backends' / 'semantic.py'
     source = Path(__file__).read_bytes()
     if target.exists() and not target.read_bytes().startswith(b'"""Wal Semantic:'):
-        raise ValueError(f'backend estraneo già presente: {target}')
+        raise ValueError(f'A different backend already exists at {target}')
     # Atomic replacement: a running Pywal sees either the old or the new module.
     import tempfile
     with tempfile.NamedTemporaryFile(dir=target.parent, suffix='.tmp', prefix='__semantic', delete=False) as temp:
@@ -253,8 +285,8 @@ def _install():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest='action', required=True)
-    actions.add_parser('install', help='installa semantic nel Pywal16 di questo interprete')
-    export = actions.add_parser('generate', help='esporta JSON Pywal e ruoli semantici')
+    actions.add_parser('install', help='install the Semantic backend into Pywal16 in this Python environment')
+    export = actions.add_parser('generate', help='export a Pywal palette and semantic roles as JSON')
     export.add_argument('image', type=Path)
     export.add_argument('--light', action='store_true')
     args = parser.parse_args()
