@@ -6,7 +6,7 @@
 
 Wal Semantic requires Python 3.11+ and Pillow. The standalone generator does not require Pywal16. To use it as a backend, install both packages into the Python environment that runs `wal`. `wal-semantic install` copies one module to `pywal/backends/semantic.py`. It needs write access to that directory and refuses to replace an unrelated backend. A virtual environment avoids modifying a system installation.
 
-`wal --backend` should list `semantic`. desktop theme manager discovers backends from that list, so point it to the same `wal` executable. If a Pywal16 upgrade removes the module, run `wal-semantic install` again.
+`wal --backend` should list `semantic`. If a Pywal16 upgrade removes the module, run `wal-semantic install` again.
 
 Pywal16 does not include the backend version in its cache key. After upgrading Wal Semantic, remove the old `semantic` entries for the affected wallpaper from the Pywal cache's `wal/schemes` directory before regenerating it.
 

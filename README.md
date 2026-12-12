@@ -34,4 +34,4 @@ If you're working from a checkout, use `python -m pip install . pywal16` instead
 
 Add `-l` for a light palette. To try the colors without applying a desktop theme, run `wal-semantic generate /path/to/wallpaper.jpg`.
 
-If you already use Pywal16 or desktop theme manager, use the same Python environment and `wal` executable for both installation and daily use. See the [technical reference](https://github.com/mmischitelli/wal-semantic/blob/main/docs/technical-reference.md#installation-and-cache) for permissions, cache behavior, and integration.
+Install the backend in the same Python environment that runs `wal`. See the [technical reference](https://github.com/mmischitelli/wal-semantic/blob/main/docs/technical-reference.md#installation-and-cache) for permissions, cache behavior, and integration.
